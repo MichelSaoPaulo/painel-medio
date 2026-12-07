@@ -201,10 +201,15 @@ async function apiSalvar(){
   if(!API_URL) return false;
   try{
     salvandoOnline=true; atualizarStatusOnline("Salvando...");
-    await fetch(API_URL,{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({acao:"salvar",state})});
-    atualizarStatusOnline("Online — salvo na planilha");
+    state._versao=(state._versao||0)+1;
+    state._atualizadoEm=Date.now();
+    try{ localStorage.setItem(KEY,JSON.stringify(state)); }catch(e){}
+    const r=await fetch(API_URL,{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({acao:"salvar",state})});
+    const j=await r.json().catch(()=>({}));
+    if(j && j.ok===false) throw new Error("Apps Script recusou");
+    atualizarStatusOnline("Online — salvo na planilha • v"+state._versao);
     return true;
-  }catch(e){ atualizarStatusOnline("Sem internet — salvo só aqui"); return false; }
+  }catch(e){ atualizarStatusOnline("⚠️ NÃO salvou online — tente de novo"); return false; }
   finally{ salvandoOnline=false; }
 }
 function atualizarStatusOnline(txt){
@@ -583,10 +588,25 @@ async function iniciarOnline(){
   if(API_URL){
     atualizarStatusOnline("Conectando...");
     const remoto=await apiCarregar();
-    if(remoto){ state=remoto; try{ localStorage.setItem(KEY,JSON.stringify(state)); }catch(e){} atualizarStatusOnline("Online — dados da planilha"); }
+    if(remoto){
+      const vRemoto=remoto._versao||0, vLocal=state._versao||0;
+      if(vRemoto>=vLocal){ state=remoto; try{ localStorage.setItem(KEY,JSON.stringify(state)); }catch(e){} atualizarStatusOnline("Online — dados da planilha • v"+vRemoto); }
+      else { atualizarStatusOnline("Online — seus dados são mais novos, enviando..."); await apiSalvar(); }
+    }
     else atualizarStatusOnline("Sem conexão — usando dados deste navegador");
-    // Atualiza a cada 60s para outra pessoa ver o que você marcou
-    setInterval(async()=>{ const r=await apiCarregar(); if(r){ state=r; render(); } },60000);
+    // Atualiza a cada 60s, MAS só se a planilha estiver mais nova que esta tela
+    setInterval(async()=>{
+      if(salvandoOnline) return;
+      const r=await apiCarregar();
+      if(!r) return;
+      const vRemoto=r._versao||0, vLocal=state._versao||0;
+      if(vRemoto>vLocal){
+        state=r;
+        try{ localStorage.setItem(KEY,JSON.stringify(state)); }catch(e){}
+        render();
+        atualizarStatusOnline("Online — atualizado por outra pessoa • v"+vRemoto);
+      }
+    },60000);
   } else {
     atualizarStatusOnline("Offline — cole o link do Apps Script no código");
   }
